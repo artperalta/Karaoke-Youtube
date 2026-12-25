@@ -1,0 +1,133 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><title>Meu Karaokê</title>
+<style>
+body{margin:0;background:#2b1055;color:#fff;font:16px system-ui;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom)}
+main{max-width:640px;margin:auto}h1,h2{text-align:center}
+input,select,textarea,button{box-sizing:border-box;font:inherit;width:100%;padding:12px;border:0;border-radius:8px;margin:4px 0 10px}
+button{background:#ffd23f;color:#2b1055;font-weight:700}nav{display:flex;gap:8px}
+#tela{aspect-ratio:16/9;background:#000}#tela iframe{width:100%;height:100%}
+#nota{font-size:56px;font-weight:800;color:#ffd23f;text-align:center}img{max-width:100%}
+.item{display:flex;gap:8px}.item button:last-child{width:90px;background:#fff}
+</style></head><body><main>
+<h1>Meu Karaokê</h1>
+<nav><button id="nNova">Adicionar música</button><button id="nLista">Explorar minhas músicas</button></nav>
+<section id="nova">
+<label for="nome">Nome da música</label><input id="nome">
+<label for="link">Link do karaokê no YouTube</label><input id="link" type="url">
+<button id="salvar">Salvar e cantar</button></section>
+<section id="lista" hidden></section>
+<section id="palco" hidden><h2 id="titulo"></h2><div id="tela"><div id="player"></div></div>
+<div id="nota">–</div><p>1. Toque a música original em outro aparelho.</p><button id="ouvir">Ouvir a música original</button><p>2. Depois, cante.</p><button id="cantar">Cantar valendo nota</button><button id="parar">Parar</button><div id="voto" hidden><p>A nota foi justa?</p><nav><button id="justa">Foi justa</button><button id="injusta">Foi injusta</button></nav></div></section>
+<p id="aviso" role="status"></p>
+</main>
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+const $=id=>document.getElementById(id),diga=t=>$('aviso').textContent=t;
+const NOTAS=['Dó','Dó#','Ré','Ré#','Mi','Fá','Fá#','Sol','Sol#','Lá','Lá#','Si'];
+let banco={},atual,nome,player,pronto=false,ctx,mic,an,timer,modo,cantado=[],ref={},inicio,nota=0;
+try{banco=JSON.parse(localStorage.getItem('musicas'))||{}}catch(e){}
+const gravar=()=>{try{localStorage.setItem('musicas',JSON.stringify(banco));return true}catch(e){diga('Sem espaço para salvar. Exclua alguma música.');return false}};
+const video=l=>(l.match(/(?:youtu\.be\/|[?&]v=|shorts\/|live\/|embed\/)([\w-]{11})/)||[])[1];
+function tela(t){parar();if(player&&pronto&&t!=='palco')player.pauseVideo();for(const s of['nova','lista','palco'])$(s).hidden=s!==t;diga('')}
+function abrir(n){
+  atual=banco[n];nome=n;$('voto').hidden=true;tela('palco');$('titulo').textContent=n;$('nota').textContent='–';
+  diga(atual.ref?'Pronta para cantar.':'Falta ouvir a música original.');
+  const id=video(atual.link);
+  if(!window.YT||!YT.Player)return diga('O YouTube ainda está carregando. Abra a música de novo.');
+  if(player){if(pronto)player.cueVideoById(id);return}
+  player=new YT.Player('player',{videoId:id,playerVars:{playsinline:1},events:{
+    onReady:()=>{pronto=true;player.cueVideoById(video(atual.link))},
+    onStateChange:e=>{if(e.data===0)parar()},
+    onError:()=>diga('Esse vídeo não toca fora do YouTube. Use outro link.')}});
+}
+function listar(){
+  tela('lista');const l=$('lista');l.textContent='';
+  const nomes=Object.keys(banco).sort((a,b)=>a.localeCompare(b,'pt'));
+  if(!nomes.length)l.textContent='Nenhuma música salva ainda.';
+  for(const n of nomes){
+    const d=document.createElement('div');d.className='item';l.appendChild(d);
+    for(const [t,f] of [[n,()=>abrir(n)],['Excluir',()=>{if(confirm('Excluir '+n+'?')){delete banco[n];gravar();listar()}}]]){
+      const b=document.createElement('button');b.textContent=t;b.onclick=f;d.appendChild(b)}
+  }
+}
+$('nNova').onclick=()=>{tela('nova');$('nome').value=$('link').value=''};
+$('nLista').onclick=listar;
+$('salvar').onclick=()=>{
+  const n=$('nome').value.trim();
+  if(!n||!video($('link').value))return diga('Preencha o nome e um link do YouTube.');
+  const antes=banco[n];
+  banco[n]={link:$('link').value,ref:antes&&antes.link===$('link').value?antes.ref:null};
+  if(gravar())abrir(n);
+};
+function altura(x,taxa){
+  let rms=0;for(const a of x)rms+=a*a;if(Math.sqrt(rms/x.length)<.015)return 0;
+  const min=Math.floor(taxa/900),max=Math.ceil(taxa/80),n=x.length-max,c=[];
+  for(let l=min;l<=max;l++){let s=0,e=0;for(let i=0;i<n;i++){s+=x[i]*x[i+l];e+=x[i]*x[i]+x[i+l]*x[i+l]}c[l]=2*s/e}
+  let topo=0;for(let l=min;l<=max;l++)topo=Math.max(topo,c[l]);if(topo<.6)return 0;
+  for(let l=min+1;l<max;l++)if(c[l]>=topo*.9&&c[l]>=c[l-1]&&c[l]>=c[l+1])return taxa/l;
+  return 0;
+}
+// compara o canto com a referência, ignorando a oitava
+function avaliar(desvio){
+  let soma=0,n=0,osc=0;
+  cantado.forEach((v,i)=>{
+    const alvos=[];for(let k=-2;k<=2;k++)alvos.push(...(atual.ref[v.t+desvio+k]||[]));
+    if(!alvos.length)return;
+    const d=Math.min(...alvos.map(a=>Math.abs(((v.m-a)%12+18)%12-6)));
+    soma+=Math.max(0,100-50*Math.max(0,d-.5));n++;
+    const a=cantado[i-2],b=cantado[i-1];
+    if(a&&Math.abs(a.m-v.m)<.5&&Math.abs(b.m-v.m)>1)osc++;
+  });
+  return{n,desvio,nota:n?Math.max(0,Math.round(soma/n-Math.min(25,100*osc/n))):0};
+}
+let melhor;
+function quadro(){
+  if(modo==='cantar'&&player.getPlayerState()!==1)return;
+  const x=new Float32Array(an.fftSize);an.getFloatTimeDomainData(x);
+  const f=altura(x,ctx.sampleRate),m=f?69+12*Math.log2(f/440):0;
+  $('nota').textContent=m?NOTAS[Math.round(m)%12]:'–';
+  if(!m)return;
+  if(modo==='ouvir'){const t=Math.round((Date.now()-inicio)/250);(ref[t]=ref[t]||[]).push(Math.round(m*10)/10)}
+  else cantado.push({t:Math.round(player.getCurrentTime()*4),m});
+}
+async function comecar(qual){
+  if(qual==='cantar'&&(!pronto||!atual.ref))return diga(atual.ref?'Espere o vídeo carregar.':'Primeiro ouça a música original.');
+  parar();
+  try{
+    ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+    const limpo=qual==='cantar';
+    mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:limpo,noiseSuppression:limpo,autoGainControl:false}});
+  }catch(e){return diga('Permita o uso do microfone.')}
+  an=ctx.createAnalyser();an.fftSize=2048;
+  let fonte=ctx.createMediaStreamSource(mic);
+  if(qual==='ouvir'){
+    // corta baixo e bumbo para destacar a voz
+    for(const [tipo,hz] of [['highpass',200],['lowpass',1000]]){const q=ctx.createBiquadFilter();q.type=tipo;q.frequency.value=hz;fonte.connect(q);fonte=q}
+    ref={};inicio=Date.now();if(player&&pronto)player.pauseVideo();
+    diga('Ouvindo… dê o play no outro aparelho agora e toque em Parar no fim.');
+  }else{cantado=[];player.seekTo(0,true);player.playVideo();diga('Valendo! Cante!')}
+  modo=qual;$('voto').hidden=true;fonte.connect(an);timer=setInterval(quadro,100);
+}
+function parar(){
+  clearInterval(timer);if(!mic)return;
+  mic.getTracks().forEach(t=>t.stop());mic=null;
+  if(modo==='ouvir'){
+    if(Object.keys(ref).length<60)return diga('Ouvi pouco. Aumente o volume e tente de novo.');
+    atual.ref=ref;if(gravar())diga('Aprendi a música. Agora pode cantar.');return;
+  }
+  // acerta sozinho a diferença de início, até 8 segundos
+  melhor={n:0,nota:0};
+  for(let d=-32;d<=32;d++){const r=avaliar(d);if(r.n>30&&r.nota>melhor.nota)melhor=r}
+  diga(melhor.n?'Nota final: '+melhor.nota+' de 100':'Cante um pouco mais para receber nota.');
+  $('voto').hidden=!melhor.n;
+}
+$('ouvir').onclick=()=>comecar('ouvir');$('cantar').onclick=()=>comecar('cantar');$('parar').onclick=parar;
+function votar(justa){
+  $('voto').hidden=true;
+  if(justa!==(melhor.nota>=70))return diga('Certo, não vou usar essa vez como referência.');
+  cantado.forEach(v=>{const t=v.t+melhor.desvio;(atual.ref[t]=atual.ref[t]||[]).push(Math.round(v.m*10)/10)});
+  if(gravar())diga('Aprendi com essa vez!');
+}
+$('justa').onclick=()=>votar(true);$('injusta').onclick=()=>votar(false);
+</script></body></html>
