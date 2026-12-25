@@ -1,0 +1,77 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><title>Meu Karaokê</title>
+<style>
+body{margin:0;background:#2b1055;color:#fff;font:16px system-ui;text-align:center;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom)}
+main{max-width:640px;margin:auto}input,button{box-sizing:border-box;font:inherit;padding:12px;border:0;border-radius:8px;margin-top:8px}
+input{width:100%}button{width:100%;background:#ffd23f;color:#2b1055;font-weight:700}
+#tela{aspect-ratio:16/9;margin-top:12px;background:#000}#tela iframe{width:100%;height:100%}
+#nota{font-size:64px;font-weight:800;color:#ffd23f}
+</style></head><body><main>
+<h1>Meu Karaokê</h1>
+<label for="link">Link do karaokê no YouTube</label><input id="link" type="url" placeholder="https://youtu.be/...">
+<button id="abrir">Abrir vídeo</button>
+<div id="tela"><div id="player"></div></div>
+<div id="nota">–</div><p id="aviso" role="status">Abra um vídeo e use fones.</p>
+<button id="guia">Gravar voz guia</button><button id="cantar">Cantar valendo nota</button><button id="parar">Parar</button>
+</main>
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+const $=id=>document.getElementById(id);
+let player,pronto=false,ctx,mic,an,timer,modo,pontos=0,quadros=0,anterior=0,guia=new Map();
+const diga=t=>$('aviso').textContent=t;
+$('abrir').onclick=()=>{
+  const m=$('link').value.match(/(?:youtu\.be\/|[?&]v=|shorts\/|live\/|embed\/)([\w-]{11})/);
+  if(!m)return diga('Cole um link de vídeo do YouTube.');
+  if(!window.YT||!YT.Player)return diga('O YouTube ainda está carregando. Tente de novo.');
+  parar();guia.clear();
+  if(player){if(pronto)player.cueVideoById(m[1]);return}
+  player=new YT.Player('player',{videoId:m[1],playerVars:{playsinline:1},events:{
+    onReady:()=>{pronto=true;diga('Vídeo pronto.')},
+    onStateChange:e=>{if(e.data===0&&mic)parar()},
+    onError:()=>diga('Esse vídeo não permite tocar fora do YouTube. Tente outro.')}});
+};
+function altura(x,taxa){
+  let rms=0;for(const a of x)rms+=a*a;if(Math.sqrt(rms/x.length)<.015)return 0;
+  const min=Math.floor(taxa/900),max=Math.ceil(taxa/80),n=x.length-max,c=[];
+  for(let l=min;l<=max;l++){let s=0,e=0;for(let i=0;i<n;i++){s+=x[i]*x[i+l];e+=x[i]*x[i]+x[i+l]*x[i+l]}c[l]=2*s/e}
+  let topo=0;for(let l=min;l<=max;l++)topo=Math.max(topo,c[l]);if(topo<.6)return 0;
+  for(let l=min+1;l<max;l++)if(c[l]>=topo*.9&&c[l]>=c[l-1]&&c[l]>=c[l+1])return taxa/l;
+  return 0;
+}
+// distância entre notas ignorando a oitava
+const dist=(a,b)=>Math.abs(((a-b)%12+18)%12-6);
+function quadro(){
+  if(player.getPlayerState()!==1)return;
+  const x=new Float32Array(an.fftSize);an.getFloatTimeDomainData(x);
+  const f=altura(x,ctx.sampleRate),m=f?69+12*Math.log2(f/440):0;
+  const t=Math.round(player.getCurrentTime()*4);
+  $('nota').textContent=m?['Dó','Dó#','Ré','Ré#','Mi','Fá','Fá#','Sol','Sol#','Lá','Lá#','Si'][Math.round(m)%12]:'–';
+  if(modo==='guia'){if(m)guia.set(t,m);return}
+  let p=null;
+  if(guia.size){
+    const alvos=[-2,-1,0,1,2].map(d=>guia.get(t+d)).filter(Boolean);
+    if(alvos.length)p=m?Math.max(0,100-50*Math.max(0,Math.min(...alvos.map(a=>dist(m,a)))-.5)):0;
+  }else if(m&&anterior&&Math.abs(m-anterior)<.8)p=100*(1-2*Math.abs(m-Math.round(m)));
+  anterior=m;
+  if(p!==null){pontos+=p;quadros++;diga('Pontuação: '+Math.round(pontos/quadros))}
+}
+async function comecar(qual){
+  if(!pronto)return diga('Abra um vídeo primeiro.');
+  parar();
+  try{
+    ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+    mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,autoGainControl:false}});
+  }catch(e){return diga('Permita o microfone e abra a página por um endereço https.')}
+  an=ctx.createAnalyser();an.fftSize=2048;ctx.createMediaStreamSource(mic).connect(an);
+  modo=qual;pontos=quadros=anterior=0;if(qual==='guia')guia.clear();
+  diga(qual==='guia'?'Gravando as notas da voz guia…':guia.size?'Valendo! Siga a voz guia.':'Valendo! Nota só pela afinação.');
+  player.seekTo(0,true);player.playVideo();timer=setInterval(quadro,100);
+}
+function parar(){
+  clearInterval(timer);if(!mic)return;
+  mic.getTracks().forEach(t=>t.stop());mic=null;
+  diga(modo==='guia'?'Voz guia pronta. Agora cante valendo nota.':quadros>30?'Nota final: '+Math.round(pontos/quadros)+' de 100':'Cante um pouco mais para receber nota.');
+}
+$('guia').onclick=()=>comecar('guia');$('cantar').onclick=()=>comecar('valendo');$('parar').onclick=parar;
+</script></body></html>
